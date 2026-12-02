@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -49,6 +50,54 @@ class InventoryRepositoryTest {
         val found = (result as BarcodeSearchResult.FoundLocal).item
         assertEquals("Local Chocolate", found.name)
         assertEquals("123456", found.barcode)
+    }
+
+    @Test
+    fun lookupBarcode_offersCatalogItemAsNewItem_insteadOfOpeningHiddenRow() = runTest {
+        fakeDao.insertItem(
+            InventoryItem(
+                id = 1,
+                name = "Catalog Paint",
+                barcode = "5011921000000",
+                brand = "PaintCo",
+                notes = "Range: Base",
+                isCatalogItem = true,
+                syncPending = false
+            )
+        )
+
+        val result = repository.lookupBarcode("5011921000000")
+
+        assertTrue(result is BarcodeSearchResult.FoundRemote)
+        val offered = (result as BarcodeSearchResult.FoundRemote).item
+        assertEquals(0L, offered.id)
+        assertEquals("Catalog Paint", offered.name)
+        assertEquals("Range: Base", offered.notes)
+        assertFalse(offered.isCatalogItem)
+    }
+
+    @Test
+    fun lookupBarcode_prefersOwnedItem_overCatalogRow() = runTest {
+        fakeDao.insertItem(InventoryItem(id = 1, name = "Catalog Paint", barcode = "777", isCatalogItem = true))
+        fakeDao.insertItem(InventoryItem(id = 2, name = "My Paint", barcode = "777"))
+
+        val result = repository.lookupBarcode("777")
+
+        assertTrue(result is BarcodeSearchResult.FoundLocal)
+        assertEquals(2L, (result as BarcodeSearchResult.FoundLocal).item.id)
+    }
+
+    @Test
+    fun adjustQuantity_appliesEachDeltaToLatestValue_andClampsAtZero() = runTest {
+        fakeDao.insertItem(InventoryItem(id = 1, name = "Paint", quantity = 1, syncPending = false))
+
+        repository.adjustQuantity(1, 1)
+        repository.adjustQuantity(1, 1)
+        assertEquals(3, fakeDao.getItemById(1)?.quantity)
+        assertTrue(fakeDao.getItemById(1)?.syncPending == true)
+
+        repository.adjustQuantity(1, -5)
+        assertEquals(0, fakeDao.getItemById(1)?.quantity)
     }
 
     @Test
@@ -132,11 +181,12 @@ class FakeInventoryDao : InventoryDao {
 
     override fun getAllItems(): Flow<List<InventoryItem>> = flowOf(items.filterNot { it.isDeleted })
 
-    override suspend fun getItemById(id: Long): InventoryItem? = items.find { it.id == id }
+    override suspend fun getItemById(id: Long): InventoryItem? = items.find { it.id == id && !it.isDeleted }
 
-    override fun getItemByIdFlow(id: Long): Flow<InventoryItem?> = flowOf(items.find { it.id == id })
+    override fun getItemByIdFlow(id: Long): Flow<InventoryItem?> = flowOf(items.find { it.id == id && !it.isDeleted })
 
-    override suspend fun getItemByBarcode(barcode: String): InventoryItem? = items.find { it.barcode == barcode }
+    override suspend fun getItemByBarcode(barcode: String): InventoryItem? =
+        items.filter { it.barcode == barcode && !it.isDeleted }.minByOrNull { if (it.isCatalogItem) 1 else 0 }
 
     override suspend fun insertItem(item: InventoryItem): Long {
         val newId = if (item.id == 0L) (items.maxOfOrNull { it.id } ?: 0L) + 1L else item.id
@@ -184,6 +234,46 @@ class FakeInventoryDao : InventoryDao {
         return clearedCount
     }
 
+    override suspend fun adjustQuantity(id: Long, delta: Int, updatedAt: Long): Int {
+        val index = items.indexOfFirst { it.id == id && !it.isDeleted }
+        if (index < 0) return 0
+        val item = items[index]
+        items[index] = item.copy(
+            quantity = (item.quantity + delta).coerceAtLeast(0),
+            syncPending = true,
+            lastUpdated = updatedAt
+        )
+        return 1
+    }
+
+    private fun relabel(
+        matches: (InventoryItem) -> Boolean,
+        change: (InventoryItem) -> InventoryItem
+    ): Int {
+        var count = 0
+        items.replaceAll { item ->
+            if (!item.isDeleted && !item.isCatalogItem && matches(item)) {
+                count++
+                change(item)
+            } else item
+        }
+        return count
+    }
+
+    private fun String?.sameLabel(other: String) = this?.trim()?.equals(other.trim(), ignoreCase = true) == true
+
+    override suspend fun renameCategory(oldCategory: String, newCategory: String, updatedAt: Long): Int =
+        relabel({ it.category.sameLabel(oldCategory) }) { it.copy(category = newCategory, syncPending = true, lastUpdated = updatedAt) }
+
+    override suspend fun deleteCategory(category: String, updatedAt: Long): Int =
+        relabel({ it.category.sameLabel(category) }) { it.copy(category = null, syncPending = true, lastUpdated = updatedAt) }
+
+    override suspend fun renameType(oldType: String, newType: String, updatedAt: Long): Int =
+        relabel({ it.type.sameLabel(oldType) }) { it.copy(type = newType, syncPending = true, lastUpdated = updatedAt) }
+
+    override suspend fun deleteType(type: String, updatedAt: Long): Int =
+        relabel({ it.type.sameLabel(type) }) { it.copy(type = null, syncPending = true, lastUpdated = updatedAt) }
+
     override fun searchItems(query: String): Flow<List<InventoryItem>> {
         return flowOf(items.filter { !it.isDeleted && (
             it.name.contains(query, ignoreCase = true) ||
@@ -196,7 +286,7 @@ class FakeOpenFoodFactsApiService : OpenFoodFactsApiService {
     val remoteProducts = mutableMapOf<String, OpenFoodFactsResponse>()
     var shouldThrowError = false
 
-    override suspend fun getProductByBarcode(barcode: String): Response<OpenFoodFactsResponse> {
+    override suspend fun getProductByBarcode(barcode: String, fields: String): Response<OpenFoodFactsResponse> {
         if (shouldThrowError) {
             throw IOException("Network unavailable")
         }

@@ -14,6 +14,7 @@ interface InventoryRepository {
     suspend fun lookupBarcode(barcode: String): BarcodeSearchResult
     suspend fun insertItem(item: InventoryItem): Long
     suspend fun updateItem(item: InventoryItem)
+    suspend fun adjustQuantity(id: Long, delta: Int)
     suspend fun deleteItem(item: InventoryItem)
     suspend fun deleteItemById(id: Long)
     suspend fun clearInventory()
@@ -54,8 +55,24 @@ class InventoryRepositoryImpl(
 
         // 1. Search local Room database
         val localItem = inventoryDao.getItemByBarcode(trimmedBarcode)
-        if (localItem != null) {
+        if (localItem != null && !localItem.isCatalogItem) {
             return BarcodeSearchResult.FoundLocal(localItem)
+        }
+        if (localItem != null) {
+            // Bundled catalog rows are reference data, not owned inventory: offer them as a
+            // prefilled new item so saving creates a visible, syncable inventory row.
+            return BarcodeSearchResult.FoundRemote(
+                InventoryItem(
+                    name = localItem.name,
+                    barcode = localItem.barcode,
+                    brand = localItem.brand,
+                    category = localItem.category,
+                    type = localItem.type,
+                    imageUrl = localItem.imageUrl,
+                    notes = localItem.notes,
+                    quantity = 1
+                )
+            )
         }
 
         // 2. Check food products first, then the broader non-food products catalog.
@@ -123,6 +140,11 @@ class InventoryRepositoryImpl(
                 isDeleted = false
             )
         )
+    }
+
+    override suspend fun adjustQuantity(id: Long, delta: Int) {
+        if (delta == 0) return
+        inventoryDao.adjustQuantity(id, delta, System.currentTimeMillis())
     }
 
     override suspend fun deleteItem(item: InventoryItem) {

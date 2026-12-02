@@ -3,6 +3,8 @@ package com.example.inventorytracker.ui.edit
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -140,11 +142,12 @@ fun ItemEditScreen(
                             while (dimension / factor > 1600) factor *= 2
                             factor
                         }
-                        val bitmap = context.contentResolver.openInputStream(selectedUri)?.use { input ->
+                        val decoded = context.contentResolver.openInputStream(selectedUri)?.use { input ->
                             BitmapFactory.decodeStream(input, null, BitmapFactory.Options().apply {
                                 inSampleSize = sample
                             })
                         } ?: error("Could not read the selected photo.")
+                        val bitmap = applyExifOrientation(context, selectedUri, decoded)
                         val destination = File(photoDirectory, "${UUID.randomUUID()}.jpg")
                         destination.outputStream().use { output ->
                             if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)) {
@@ -709,4 +712,35 @@ fun ItemEditScreen(
             }
         }
     }
+}
+
+/**
+ * BitmapFactory ignores the EXIF orientation tag that phone cameras write, so photos taken in
+ * portrait would otherwise be saved sideways. Returns [bitmap] rotated/flipped upright, recycling
+ * the original when a new bitmap is created.
+ */
+private fun applyExifOrientation(context: android.content.Context, uri: android.net.Uri, bitmap: Bitmap): Bitmap {
+    val orientation = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            ExifInterface(input).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }
+    }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.setRotate(90f); matrix.postScale(-1f, 1f) }
+        ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.setRotate(-90f); matrix.postScale(-1f, 1f) }
+        else -> return bitmap
+    }
+    val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (rotated !== bitmap) bitmap.recycle()
+    return rotated
 }

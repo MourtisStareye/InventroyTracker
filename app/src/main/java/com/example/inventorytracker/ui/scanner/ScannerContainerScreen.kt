@@ -56,7 +56,9 @@ fun ScannerContainerScreen(
                     initialName = remoteItem.name,
                     initialBrand = remoteItem.brand,
                     initialCategory = remoteItem.category,
-                    initialImageUrl = remoteItem.imageUrl
+                    initialImageUrl = remoteItem.imageUrl,
+                    initialType = remoteItem.type,
+                    initialNotes = remoteItem.notes
                 )
                 viewModel.resetScanState()
                 onNavigateToAddEdit(editKey)

@@ -30,5 +30,7 @@ data class ItemEditKey(
     val initialBrand: String? = null,
     val initialCategory: String? = null,
     val initialImageUrl: String? = null,
+    val initialType: String? = null,
+    val initialNotes: String? = null,
     val openPhotoPickerOnLaunch: Boolean = false
 ) : NavKey
