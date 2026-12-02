@@ -26,7 +26,7 @@ class ItemEditViewModel(
     val name = MutableStateFlow(editKey.initialName ?: "")
     val brand = MutableStateFlow(editKey.initialBrand ?: "")
     val category = MutableStateFlow(editKey.initialCategory ?: "")
-    val type = MutableStateFlow("")
+    val type = MutableStateFlow(editKey.initialType ?: "")
     val existingCategories: StateFlow<List<String>> = repository.getAllItems()
         .map { items ->
             items.mapNotNull { it.category?.trim()?.takeIf(String::isNotEmpty) }
@@ -44,7 +44,7 @@ class ItemEditViewModel(
     val quantity = MutableStateFlow(1)
     val imageUrl = MutableStateFlow(editKey.initialImageUrl ?: "")
     val location = MutableStateFlow("")
-    val notes = MutableStateFlow("")
+    val notes = MutableStateFlow(editKey.initialNotes ?: "")
     val price = MutableStateFlow("")
     val expirationDate = MutableStateFlow<Long?>(null)
 

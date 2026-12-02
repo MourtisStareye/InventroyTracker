@@ -5,44 +5,45 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.inventorytracker.data.local.entity.InventoryItem
 import com.example.inventorytracker.data.repository.InventoryRepository
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+/** Distinguishes "still reading the database" from "the item does not exist". */
+sealed interface ItemDetailState {
+    data object Loading : ItemDetailState
+    data class Loaded(val item: InventoryItem?) : ItemDetailState
+}
 
 class ItemDetailViewModel(
     private val repository: InventoryRepository,
     private val itemId: Long
 ) : ViewModel() {
 
-    val item: StateFlow<InventoryItem?> = repository.getItemByIdFlow(itemId)
+    val state: StateFlow<ItemDetailState> = repository.getItemByIdFlow(itemId)
+        .map<InventoryItem?, ItemDetailState> { ItemDetailState.Loaded(it) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
-            initialValue = null
+            initialValue = ItemDetailState.Loading
         )
 
-    private val _isLoading = MutableStateFlow(false)
-    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+    private val currentItem: InventoryItem?
+        get() = (state.value as? ItemDetailState.Loaded)?.item
 
     fun updateQuantity(delta: Int) {
-        val currentItem = item.value ?: return
-        val newQuantity = (currentItem.quantity + delta).coerceAtLeast(0)
-        val updatedItem = currentItem.copy(
-            quantity = newQuantity,
-            lastUpdated = System.currentTimeMillis()
-        )
+        if (currentItem == null) return
         viewModelScope.launch {
-            repository.updateItem(updatedItem)
+            repository.adjustQuantity(itemId, delta)
         }
     }
 
     fun deleteItem(onDeleted: () -> Unit) {
-        val currentItem = item.value ?: return
+        if (currentItem == null) return
         viewModelScope.launch {
-            repository.deleteItem(currentItem)
+            repository.deleteItemById(itemId)
             onDeleted()
         }
     }

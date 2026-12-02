@@ -80,8 +80,9 @@ fun ItemDetailScreen(
     onDeleted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val item by viewModel.item.collectAsStateWithLifecycle()
-    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val isLoading = state is ItemDetailState.Loading
+    val item = (state as? ItemDetailState.Loaded)?.item
     var showDeleteDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
@@ -111,7 +112,7 @@ fun ItemDetailScreen(
                 },
                 actions = {
                     if (item != null) {
-                        IconButton(onClick = { onEditClick(item!!.id) }) {
+                        IconButton(onClick = { onEditClick(item.id) }) {
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
                                 contentDescription = "Edit Item",
@@ -168,7 +169,7 @@ fun ItemDetailScreen(
                 }
             }
         } else {
-            val currentItem = item!!
+            val currentItem = item
             Column(
                 modifier = Modifier
                     .fillMaxSize()

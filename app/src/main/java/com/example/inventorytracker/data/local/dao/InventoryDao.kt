@@ -48,6 +48,9 @@ interface InventoryDao {
     @Update
     suspend fun updateItem(item: InventoryItem)
 
+    @Query("UPDATE inventory_items SET quantity = MAX(0, quantity + :delta), syncPending = 1, lastUpdated = :updatedAt WHERE id = :id AND isDeleted = 0")
+    suspend fun adjustQuantity(id: Long, delta: Int, updatedAt: Long): Int
+
     @Query("SELECT * FROM inventory_items WHERE syncPending = 1 AND isCatalogItem = 0")
     suspend fun getPendingSyncItems(): List<InventoryItem>
 

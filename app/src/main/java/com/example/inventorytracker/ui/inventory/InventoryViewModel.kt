@@ -76,14 +76,9 @@ class InventoryViewModel(
     }
 
     fun updateQuantity(item: InventoryItem, delta: Int) {
-        val newQty = (item.quantity + delta).coerceAtLeast(0)
+        // Applied as a single SQL increment so rapid taps are never computed from a stale copy.
         viewModelScope.launch {
-            if (newQty == 0 && delta < 0) {
-                // If user reduces to 0, update item quantity to 0
-                repository.updateItem(item.copy(quantity = 0, lastUpdated = System.currentTimeMillis()))
-            } else {
-                repository.updateItem(item.copy(quantity = newQty, lastUpdated = System.currentTimeMillis()))
-            }
+            repository.adjustQuantity(item.id, delta)
         }
     }
 
